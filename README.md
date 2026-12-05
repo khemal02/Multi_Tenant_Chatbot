@@ -1,4 +1,4 @@
-﻿# Multi-tenant Chatbot API
+# Multi-tenant Chatbot API
 
 Minimal FastAPI starter.
 
@@ -30,3 +30,40 @@ async def example(db: AsyncSession = Depends(get_db)):
 `app/models.py` maps the existing Neon schema, including tenants, memberships, conversations, messages, AI configuration, documents and vector embeddings, WhatsApp, usage, and audit records. These are mappings to the database already present; the app does not create or migrate tables on startup.
 
 Open `http://127.0.0.1:8000/docs` for the interactive API docs. Keep `.env` private; it contains database credentials.
+
+## Authentication
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/auth/tenant/register` | Register a tenant and its first `tenant_admin` user |
+| `POST` | `/auth/tenant/login` | Sign in using email and password |
+| `POST` | `/auth/super-admin/login` | Sign in an existing active platform admin |
+
+Tenant registration body:
+
+```json
+{
+  "tenant_name": "Acme",
+  "name": "Owner Name",
+  "email": "owner@example.com",
+  "password": "use-a-long-unique-password"
+}
+```
+
+Tenant login body uses `email` and `password`; the tenant is resolved from the user's membership. Super-admin login uses `email` and `password`. There is intentionally no super-admin registration endpoint; platform administrators must already exist in `platform_admins`. Passwords are hashed with Argon2 and successful requests return a short-lived bearer JWT. Set a private `JWT_SECRET_KEY` in `.env` before deployment.
+
+## Super-admin AI provider keys
+
+Open `http://127.0.0.1:8000/admin/ai` and sign in with an existing super-admin account. The page lists active `openai`, `groq`, `gemini`, and `openrouter` providers. Save or replace a key there; the API encrypts it using `API_KEY_ENCRYPTION_KEY` before writing to `ai_provider_configs.api_key_encrypted`. The super admin can then fetch the provider API model list and enable chat models. The tenant chat tries providers in this order: OpenRouter, Groq, Gemini, then OpenAI. It falls back to the next enabled model when a provider fails. Key values are never returned by the API and are only used by server-side adapters in `app/services/ai_adapters.py`.
+
+Set `API_KEY_ENCRYPTION_KEY` to a generated Fernet key in `.env` and keep it backed up separately from the database. For a new deployment, generate one with:
+
+```powershell
+py -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Changing or losing the encryption key makes already stored provider keys unreadable. The adapters expose `generate_chat_completion(db, provider_name, model, messages)` for application services.
+
+## Tenant chat
+
+Tenants can open `http://127.0.0.1:8000/chat`, sign in with their email and password, and send messages with live token streaming; provider selection happens automatically in this order: OpenRouter, Groq, Gemini, then OpenAI, with fallback across enabled configurations. The API stores messages in that tenant's conversation and rejects conversation IDs that belong to another tenant. Chat uses the shared active provider key on the server; it is never sent to the browser. If no provider key is configured, the chat page asks the super admin to configure one.

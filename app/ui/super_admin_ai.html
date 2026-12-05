@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Provider Keys · Admin</title>
+  <style>
+    :root { color-scheme: light; font: 15px/1.5 system-ui, sans-serif; color: #172033; background: #f3f5f9; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 900px; margin: 48px auto; padding: 0 20px; }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    .muted { color: #667085; }
+    .panel, .provider { background: white; border: 1px solid #e2e6ed; border-radius: 12px; padding: 22px; box-shadow: 0 4px 16px #1822300a; }
+    .panel { max-width: 440px; margin-top: 24px; }
+    .provider-list { display: grid; gap: 16px; margin-top: 24px; }
+    label { display: block; font-weight: 600; margin: 14px 0 6px; }
+    input { width: 100%; border: 1px solid #cbd2dd; border-radius: 7px; padding: 10px 12px; font: inherit; }
+    button { border: 0; background: #3157d5; color: white; border-radius: 7px; padding: 10px 15px; font: inherit; font-weight: 650; cursor: pointer; }
+    button.secondary { background: #edf1ff; color: #2345bd; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .provider h2 { margin: 0; text-transform: capitalize; font-size: 19px; }
+    .status { font-size: 13px; color: #667085; }
+    .message { min-height: 24px; margin-top: 12px; color: #344054; }
+    .error { color: #b42318; }
+    .success { color: #067647; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AI provider keys</h1>
+    <div class="muted">Keys are encrypted before they are stored. Existing keys are never displayed.</div>
+
+    <form id="login" class="panel">
+      <h2>Super-admin sign in</h2>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <p><button type="submit">Sign in</button></p>
+      <div id="login-message" class="message" role="status"></div>
+    </form>
+
+    <section id="dashboard" hidden>
+      <div class="row" style="margin-top:28px">
+        <div><h2>Providers</h2><div class="muted">Saving a key replaces the active key for that provider.</div></div>
+        <button id="logout" class="secondary" type="button">Sign out</button>
+      </div>
+      <div id="providers" class="provider-list"></div>
+      <div id="dashboard-message" class="message" role="status"></div>
+    </section>
+  </main>
+
+  <script>
+    const loginForm = document.querySelector("#login");
+    const dashboard = document.querySelector("#dashboard");
+    const providerList = document.querySelector("#providers");
+    const loginMessage = document.querySelector("#login-message");
+    const dashboardMessage = document.querySelector("#dashboard-message");
+    const tokenKey = "adminAiToken";
+
+    function message(node, text, kind = "") {
+      node.textContent = text;
+      node.className = `message ${kind}`;
+    }
+
+    async function request(path, options = {}) {
+      const token = sessionStorage.getItem(tokenKey);
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options.headers || {}),
+        },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401) signOut(false);
+        throw new Error(data.detail || `Request failed (${response.status})`);
+      }
+      return data;
+    }
+
+    function signOut(showMessage = true) {
+      sessionStorage.removeItem(tokenKey);
+      dashboard.hidden = true;
+      loginForm.hidden = false;
+      providerList.replaceChildren();
+      if (showMessage) message(loginMessage, "Signed out.");
+    }
+
+    async function manageModels(provider, panel) {
+      panel.replaceChildren();
+      if (!provider.configured || !provider.active) return;
+      const title = document.createElement("h3");
+      title.textContent = "Enabled chat models";
+      const available = await request(`/api/admin/ai/providers/${encodeURIComponent(provider.provider_name)}/available-models?config_name=${encodeURIComponent(provider.config_name || "default")}`);
+      const current = await request(`/api/admin/ai/providers/${encodeURIComponent(provider.provider_name)}/models`);
+      const form = document.createElement("form");
+      const select = document.createElement("select");
+      select.required = true;
+      for (const model of available) {
+        const option = document.createElement("option");
+        option.value = model;
+        option.textContent = model;
+        select.append(option);
+      }
+      const add = document.createElement("button");
+      add.type = "submit";
+      add.textContent = "Enable model";
+      form.append(select, add);
+      const list = document.createElement("ul");
+      for (const model of current) {
+        const item = document.createElement("li");
+        const label = document.createElement("label");
+        const toggle = document.createElement("input");
+        toggle.type = "checkbox";
+        toggle.checked = model.active;
+        toggle.addEventListener("change", async () => {
+          toggle.disabled = true;
+          try {
+            await request(`/api/admin/ai/providers/${encodeURIComponent(provider.provider_name)}/models/${model.id}?active=${toggle.checked}`, { method: "PATCH" });
+          } catch (error) {
+            toggle.checked = !toggle.checked;
+            message(modelMessage, error.message, "error");
+          } finally {
+            toggle.disabled = false;
+          }
+        });
+        label.append(toggle, document.createTextNode(` ${model.model_name} (${model.active ? "enabled" : "disabled"})`));
+        item.append(label);
+        list.append(item);
+      }
+      const modelMessage = document.createElement("div");
+      modelMessage.className = "message";
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        add.disabled = true;
+        try {
+          await request(`/api/admin/ai/providers/${encodeURIComponent(provider.provider_name)}/models?config_name=${encodeURIComponent(provider.config_name || "default")}`, {
+            method: "PUT",
+            body: JSON.stringify({ model_name: select.value, model_type: "chat" }),
+          });
+          message(modelMessage, "Model enabled for tenant chat.", "success");
+          await manageModels(provider, panel);
+        } catch (error) {
+          message(modelMessage, error.message, "error");
+        } finally {
+          add.disabled = false;
+        }
+      });
+      panel.append(title, form, list, modelMessage);
+    }
+
+    function providerCard(provider) {
+      const card = document.createElement("article");
+      card.className = "provider";
+      const heading = document.createElement("div");
+      heading.className = "row";
+      const title = document.createElement("h2");
+      title.textContent = provider.provider_name;
+      const state = document.createElement("span");
+      state.className = "status";
+      state.textContent = provider.configured ? `Configured (${provider.config_name})` : "No key configured";
+      heading.append(title, state);
+
+      const form = document.createElement("form");
+      const nameLabel = document.createElement("label");
+      nameLabel.textContent = "Config name";
+      const nameInput = document.createElement("input");
+      nameInput.name = "config_name";
+      nameInput.value = provider.config_name || "default";
+      nameInput.required = true;
+      nameInput.maxLength = 150;
+      nameLabel.append(nameInput);
+
+      const keyLabel = document.createElement("label");
+      keyLabel.textContent = "API key";
+      const keyInput = document.createElement("input");
+      keyInput.name = "api_key";
+      keyInput.type = "password";
+      keyInput.autocomplete = "new-password";
+      keyInput.placeholder = "Paste a new key to save or replace it";
+      keyInput.required = true;
+      keyInput.maxLength = 4096;
+      keyLabel.append(keyInput);
+
+      const save = document.createElement("button");
+      save.type = "submit";
+      save.textContent = "Save encrypted key";
+      const result = document.createElement("div");
+      result.className = "message";
+      result.setAttribute("role", "status");
+      form.append(nameLabel, keyLabel, save, result);
+      const modelPanel = document.createElement("div");
+      modelPanel.className = "models";
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        message(result, "Saving…");
+        try {
+          const apiKey = keyInput.value;
+          await request(`/api/admin/ai/providers/${encodeURIComponent(provider.provider_name)}/key`, {
+            method: "PUT",
+            body: JSON.stringify({ config_name: nameInput.value, api_key: apiKey }),
+          });
+          keyInput.value = "";
+          state.textContent = `Configured (${nameInput.value})`;
+          message(result, "Key encrypted and saved.", "success");
+          provider.configured = true;
+          provider.config_name = nameInput.value;
+          await manageModels(provider, modelPanel);
+        } catch (error) {
+          message(result, error.message, "error");
+        } finally {
+          save.disabled = false;
+        }
+      });
+      card.append(heading, form, modelPanel);
+      if (provider.configured && provider.active) {
+        manageModels(provider, modelPanel).catch((error) => message(dashboardMessage, error.message, "error"));
+      }
+      if (!provider.active) {
+        card.querySelector("form").hidden = true;
+        state.textContent = "Provider inactive";
+      }
+      return card;
+    }
+
+    async function loadProviders() {
+      const providers = await request("/api/admin/ai/providers");
+      providerList.replaceChildren(...providers.map(providerCard));
+      loginForm.hidden = true;
+      dashboard.hidden = false;
+    }
+
+    loginForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = loginForm.querySelector("button");
+      button.disabled = true;
+      message(loginMessage, "Signing in…");
+      try {
+        const result = await request("/auth/super-admin/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: document.querySelector("#email").value,
+            password: document.querySelector("#password").value,
+          }),
+        });
+        sessionStorage.setItem(tokenKey, result.access_token);
+        document.querySelector("#password").value = "";
+        await loadProviders();
+      } catch (error) {
+        message(loginMessage, error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.querySelector("#logout").addEventListener("click", () => signOut());
+    if (sessionStorage.getItem(tokenKey)) {
+      loadProviders().catch((error) => {
+        signOut(false);
+        message(loginMessage, error.message, "error");
+      });
+    }
+  </script>
+</body>
+</html>

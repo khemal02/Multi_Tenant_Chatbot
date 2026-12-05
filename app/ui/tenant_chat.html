@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tenant AI Chat</title>
+  <style>
+    :root { color: #172033; background: #f3f5f9; font: 15px/1.5 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 900px; margin: 40px auto; padding: 0 18px; }
+    .card { background: #fff; border: 1px solid #e1e6ee; border-radius: 12px; padding: 22px; box-shadow: 0 4px 16px #1822300a; }
+    h1 { margin: 0 0 4px; font-size: 27px; }
+    h2 { margin-top: 0; }
+    .muted { color: #667085; }
+    label { display: block; font-weight: 600; margin: 12px 0 5px; }
+    input, select, textarea { width: 100%; padding: 10px 12px; font: inherit; border: 1px solid #cbd2dd; border-radius: 7px; }
+    textarea { min-height: 74px; resize: vertical; }
+    button { padding: 10px 16px; border: 0; border-radius: 7px; color: #fff; background: #3157d5; font: inherit; font-weight: 650; cursor: pointer; }
+    button.secondary { background: #edf1ff; color: #2345bd; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .auth { max-width: 440px; margin-top: 22px; }
+    .toolbar { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: end; }
+    .chat { margin-top: 18px; min-height: 260px; max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+    .bubble { max-width: 82%; padding: 12px 15px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .user { align-self: flex-end; background: #e9edff; }
+    .assistant { align-self: flex-start; background: #f0f2f5; }
+    .message { min-height: 24px; margin-top: 10px; }
+    .error { color: #b42318; }
+    [hidden] { display: none !important; }
+    @media (max-width: 620px) { .toolbar { grid-template-columns: 1fr; } .bubble { max-width: 94%; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chat with AI</h1>
+    <div class="muted">Sign in with your tenant account. Your conversation is private to your tenant.</div>
+
+    <form id="login" class="card auth">
+      <h2>Tenant sign in</h2>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <p><button type="submit">Sign in</button></p>
+      <div id="login-message" class="message" role="status"></div>
+    </form>
+
+    <section id="workspace" class="card" hidden>
+      <div class="toolbar">
+        <div><strong>AI assistant</strong><div class="muted">Provider selection and fallback are automatic.</div></div>
+        <button id="new-chat" class="secondary" type="button">New chat</button>
+      </div>
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <form id="send-form">
+        <label for="prompt">Message</label>
+        <textarea id="prompt" maxlength="12000" required placeholder="Type a message…"></textarea>
+        <p><button id="send" type="submit">Send</button> <button id="logout" class="secondary" type="button">Sign out</button></p>
+      </form>
+      <div id="chat-message" class="message" role="status"></div>
+    </section>
+  </main>
+
+  <script>
+    const tokenKey = "tenantChatToken";
+    const loginForm = document.querySelector("#login");
+    const workspace = document.querySelector("#workspace");
+    const loginMessage = document.querySelector("#login-message");
+    const chatMessage = document.querySelector("#chat-message");
+    const chat = document.querySelector("#chat");
+    let conversationId = null;
+
+    function showMessage(node, text, error = false) {
+      node.textContent = text;
+      node.className = error ? "message error" : "message";
+    }
+
+    function signOut() {
+      sessionStorage.removeItem(tokenKey);
+      conversationId = null;
+      chat.replaceChildren();
+      workspace.hidden = true;
+      loginForm.hidden = false;
+    }
+
+    async function request(path, options = {}) {
+      const token = sessionStorage.getItem(tokenKey);
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options.headers || {}),
+        },
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 401) signOut();
+        throw new Error(body.detail || `Request failed (${response.status})`);
+      }
+      return body;
+    }
+
+    function addBubble(role, text) {
+      const bubble = document.createElement("div");
+      bubble.className = `bubble ${role}`;
+      bubble.textContent = text;
+      chat.append(bubble);
+      chat.scrollTop = chat.scrollHeight;
+      return bubble;
+    }
+
+    async function openWorkspace() {
+      loginForm.hidden = true;
+      workspace.hidden = false;
+    }
+
+    loginForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = loginForm.querySelector("button");
+      button.disabled = true;
+      showMessage(loginMessage, "Signing in…");
+      try {
+        const result = await request("/auth/tenant/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: document.querySelector("#email").value,
+            password: document.querySelector("#password").value,
+          }),
+        });
+        sessionStorage.setItem(tokenKey, result.access_token);
+        document.querySelector("#password").value = "";
+        await openWorkspace();
+      } catch (error) {
+        showMessage(loginMessage, error.message, true);
+        if (!workspace.hidden) signOut();
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.querySelector("#send-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const prompt = document.querySelector("#prompt");
+      const send = document.querySelector("#send");
+      const text = prompt.value.trim();
+      if (!text) return;
+      send.disabled = true;
+      showMessage(chatMessage, "Thinking…");
+      addBubble("user", text);
+      prompt.value = "";
+      try {
+        const response = await fetch("/api/tenant/chat/stream", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${sessionStorage.getItem(tokenKey)}`,
+          },
+          body: JSON.stringify({
+            message: text,
+            conversation_id: conversationId,
+          }),
+        });
+        if (!response.ok || !response.body) {
+          const errorBody = await response.json().catch(() => ({}));
+          if (response.status === 401) signOut();
+          throw new Error(errorBody.detail || `Request failed (${response.status})`);
+        }
+        const assistantBubble = addBubble("assistant", "");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamError = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+          const events = buffer.split("\n\n");
+          buffer = events.pop() || "";
+          for (const frame of events) {
+            const eventName = frame.match(/^event: (.+)$/m)?.[1];
+            const dataLine = frame.match(/^data: (.+)$/m)?.[1];
+            if (!dataLine) continue;
+            const payload = JSON.parse(dataLine);
+            if (eventName === "meta") conversationId = payload.conversation_id;
+            if (eventName === "delta") {
+              assistantBubble.textContent += payload.text;
+              chat.scrollTop = chat.scrollHeight;
+            }
+            if (eventName === "reset") assistantBubble.textContent = "";
+            if (eventName === "error") streamError = payload.detail;
+          }
+          if (done) break;
+        }
+        if (streamError) throw new Error(streamError);
+        showMessage(chatMessage, "Response complete.");
+      } catch (error) {
+        addBubble("assistant", `Error: ${error.message}`);
+        showMessage(chatMessage, error.message, true);
+      } finally {
+        send.disabled = false;
+        prompt.focus();
+      }
+    });
+
+    document.querySelector("#new-chat").addEventListener("click", () => {
+      conversationId = null;
+      chat.replaceChildren();
+      showMessage(chatMessage, "New conversation.");
+    });
+    document.querySelector("#logout").addEventListener("click", signOut);
+    if (sessionStorage.getItem(tokenKey)) {
+      openWorkspace().catch((error) => {
+        signOut();
+        showMessage(loginMessage, error.message, true);
+      });
+    }
+  </script>
+</body>
+</html>
