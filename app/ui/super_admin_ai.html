@@ -15,7 +15,7 @@
     .panel { max-width: 440px; margin-top: 24px; }
     .provider-list { display: grid; gap: 16px; margin-top: 24px; }
     label { display: block; font-weight: 600; margin: 14px 0 6px; }
-    input { width: 100%; border: 1px solid #cbd2dd; border-radius: 7px; padding: 10px 12px; font: inherit; }
+    input, select { width: 100%; border: 1px solid #cbd2dd; border-radius: 7px; padding: 10px 12px; font: inherit; }
     button { border: 0; background: #3157d5; color: white; border-radius: 7px; padding: 10px 15px; font: inherit; font-weight: 650; cursor: pointer; }
     button.secondary { background: #edf1ff; color: #2345bd; }
     button:disabled { opacity: .6; cursor: wait; }
@@ -49,6 +49,50 @@
         <button id="logout" class="secondary" type="button">Sign out</button>
       </div>
       <div id="providers" class="provider-list"></div>
+      <section class="provider" style="margin-top:24px">
+        <h2>WhatsApp Cloud API connections</h2>
+        <div class="muted">Access tokens are encrypted before storage and never displayed again.</div>
+        <form id="whatsapp-form">
+          <label for="wa-tenant">Tenant</label>
+          <select id="wa-tenant" required></select>
+          <label for="wa-waba">WhatsApp Business Account ID</label>
+          <input id="wa-waba" required maxlength="150">
+          <label for="wa-phone-id">Phone number ID</label>
+          <input id="wa-phone-id" required maxlength="150">
+          <label for="wa-phone">Display phone number (optional)</label>
+          <input id="wa-phone" maxlength="30">
+          <label for="wa-business">Business name (optional)</label>
+          <input id="wa-business" maxlength="255">
+          <label for="wa-token">Permanent access token</label>
+          <input id="wa-token" type="password" autocomplete="new-password" required maxlength="4096">
+          <p><button id="wa-save" type="submit">Connect WhatsApp number</button></p>
+          <div id="wa-message" class="message" role="status"></div>
+        </form>
+        <h3>Connected numbers</h3>
+        <div id="wa-connections" class="provider-list"></div>
+        <div class="muted">Meta webhook callback: <code>/webhooks/whatsapp</code>. Configure the matching verify token and subscribe to the <code>messages</code> field.</div>
+      </section>
+      <section class="provider" style="margin-top:24px">
+        <h2>Instagram DM connections</h2>
+        <div class="muted">Connect Instagram professional accounts. Tokens are encrypted before storage and never displayed again.</div>
+        <form id="instagram-form">
+          <label for="ig-tenant">Tenant</label>
+          <select id="ig-tenant" required></select>
+          <label for="ig-user-id">Instagram professional account ID</label>
+          <input id="ig-user-id" required maxlength="150">
+          <label for="ig-page-id">Facebook Page ID (when using Facebook Login)</label>
+          <input id="ig-page-id" maxlength="150">
+          <label for="ig-username">Instagram username (optional)</label>
+          <input id="ig-username" maxlength="255">
+          <label for="ig-token">Page or Instagram access token</label>
+          <input id="ig-token" type="password" autocomplete="new-password" required maxlength="4096">
+          <p><button id="ig-save" type="submit">Connect Instagram</button></p>
+          <div id="ig-message" class="message" role="status"></div>
+        </form>
+        <h3>Connected accounts</h3>
+        <div id="ig-connections" class="provider-list"></div>
+        <div class="muted">Meta webhook callback: <code>/webhooks/instagram</code>. Use the Instagram verify token and subscribe to <code>messages</code> and <code>messaging_postbacks</code>.</div>
+      </section>
       <div id="dashboard-message" class="message" role="status"></div>
     </section>
   </main>
@@ -59,6 +103,14 @@
     const providerList = document.querySelector("#providers");
     const loginMessage = document.querySelector("#login-message");
     const dashboardMessage = document.querySelector("#dashboard-message");
+    const whatsappForm = document.querySelector("#whatsapp-form");
+    const whatsappMessage = document.querySelector("#wa-message");
+    const whatsappTenant = document.querySelector("#wa-tenant");
+    const whatsappConnections = document.querySelector("#wa-connections");
+    const instagramForm = document.querySelector("#instagram-form");
+    const instagramMessage = document.querySelector("#ig-message");
+    const instagramTenant = document.querySelector("#ig-tenant");
+    const instagramConnections = document.querySelector("#ig-connections");
     const tokenKey = "adminAiToken";
 
     function message(node, text, kind = "") {
@@ -235,7 +287,102 @@
       providerList.replaceChildren(...providers.map(providerCard));
       loginForm.hidden = true;
       dashboard.hidden = false;
+      await loadWhatsApp();
     }
+
+    async function loadWhatsApp() {
+      const [tenants, connections] = await Promise.all([
+        request("/api/admin/whatsapp/tenants"),
+        request("/api/admin/whatsapp/connections"),
+      ]);
+      await loadInstagram(tenants);
+      whatsappTenant.replaceChildren();
+      for (const tenant of tenants) {
+        const option = document.createElement("option");
+        option.value = tenant.id;
+        option.textContent = `${tenant.name} (${tenant.slug})`;
+        whatsappTenant.append(option);
+      }
+      whatsappConnections.replaceChildren();
+      for (const connection of connections) {
+        const item = document.createElement("div");
+        item.className = "provider";
+        item.textContent = `${connection.tenant_name}: ${connection.business_name || "WhatsApp"} · ${connection.display_phone_number || connection.phone_number_id} · ${connection.status}`;
+        whatsappConnections.append(item);
+      }
+    }
+
+    async function loadInstagram(tenants) {
+      const connections = await request("/api/admin/whatsapp/instagram/connections");
+      instagramTenant.replaceChildren();
+      for (const tenant of tenants) {
+        const option = document.createElement("option");
+        option.value = tenant.id;
+        option.textContent = `${tenant.name} (${tenant.slug})`;
+        instagramTenant.append(option);
+      }
+      instagramConnections.replaceChildren();
+      for (const connection of connections) {
+        const item = document.createElement("div");
+        item.className = "provider";
+        item.textContent = `${connection.tenant_name}: @${connection.username || connection.instagram_user_id} · ${connection.status}`;
+        instagramConnections.append(item);
+      }
+    }
+
+    instagramForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.querySelector("#ig-save");
+      button.disabled = true;
+      message(instagramMessage, "Saving encrypted connection…");
+      try {
+        await request("/api/admin/whatsapp/instagram/connections", {
+          method: "POST",
+          body: JSON.stringify({
+            tenant_id: instagramTenant.value,
+            instagram_user_id: document.querySelector("#ig-user-id").value.trim(),
+            page_id: document.querySelector("#ig-page-id").value.trim() || null,
+            username: document.querySelector("#ig-username").value.trim() || null,
+            access_token: document.querySelector("#ig-token").value,
+          }),
+        });
+        instagramForm.reset();
+        message(instagramMessage, "Instagram connection saved.", "success");
+        const tenants = await request("/api/admin/whatsapp/tenants");
+        await loadInstagram(tenants);
+      } catch (error) {
+        message(instagramMessage, error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    whatsappForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = document.querySelector("#wa-save");
+      button.disabled = true;
+      message(whatsappMessage, "Saving encrypted connection…");
+      try {
+        await request("/api/admin/whatsapp/connections", {
+          method: "POST",
+          body: JSON.stringify({
+            tenant_id: whatsappTenant.value,
+            waba_id: document.querySelector("#wa-waba").value.trim(),
+            phone_number_id: document.querySelector("#wa-phone-id").value.trim(),
+            display_phone_number: document.querySelector("#wa-phone").value.trim() || null,
+            business_name: document.querySelector("#wa-business").value.trim() || null,
+            access_token: document.querySelector("#wa-token").value,
+          }),
+        });
+        whatsappForm.reset();
+        message(whatsappMessage, "WhatsApp connection saved.", "success");
+        await loadWhatsApp();
+      } catch (error) {
+        message(whatsappMessage, error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
 
     loginForm.addEventListener("submit", async (event) => {
       event.preventDefault();

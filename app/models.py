@@ -378,3 +378,82 @@ class WhatsAppWebhookEvent(Base):
     processed: Mapped[bool | None] = mapped_column(Boolean)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InstagramConnection(Base):
+    __tablename__ = "instagram_connections"
+    __table_args__ = (
+        UniqueConstraint("instagram_user_id", name="instagram_connections_instagram_user_id_key"),
+        UniqueConstraint("tenant_id", "id", name="instagram_connections_tenant_id_id_key"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"), nullable=False)
+    instagram_user_id: Mapped[str] = mapped_column(String(150), nullable=False)
+    page_id: Mapped[str | None] = mapped_column(String(150))
+    username: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InstagramCredential(Base):
+    __tablename__ = "instagram_credentials"
+    __table_args__ = (UniqueConstraint("connection_id", name="instagram_credentials_connection_id_key"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    connection_id: Mapped[UUID] = mapped_column(ForeignKey("instagram_connections.id"), nullable=False)
+    access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InstagramContact(Base):
+    __tablename__ = "instagram_contacts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="instagram_contacts_tenant_id_id_key"),
+        UniqueConstraint("connection_id", "instagram_scoped_id", name="instagram_contacts_connection_id_user_key"),
+        ForeignKeyConstraint(["tenant_id", "connection_id"], ["instagram_connections.tenant_id", "instagram_connections.id"]),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    instagram_scoped_id: Mapped[str] = mapped_column(String(150), nullable=False)
+    username: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InstagramMessage(Base):
+    __tablename__ = "instagram_messages"
+    __table_args__ = (
+        UniqueConstraint("message_id", name="instagram_messages_message_id_key"),
+        ForeignKeyConstraint(["tenant_id", "connection_id"], ["instagram_connections.tenant_id", "instagram_connections.id"]),
+        ForeignKeyConstraint(["tenant_id", "contact_id"], ["instagram_contacts.tenant_id", "instagram_contacts.id"]),
+        ForeignKeyConstraint(["tenant_id", "conversation_id"], ["conversations.tenant_id", "conversations.id"]),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    connection_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    contact_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    conversation_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    message_id: Mapped[str | None] = mapped_column(String(255))
+    direction: Mapped[str] = mapped_column(message_direction, nullable=False)
+    content: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str | None] = mapped_column(message_status)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InstagramWebhookEvent(Base):
+    __tablename__ = "instagram_webhook_events"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    connection_id: Mapped[UUID | None] = mapped_column(ForeignKey("instagram_connections.id"))
+    event_type: Mapped[str | None] = mapped_column(String(100))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    processed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime | None] = mapped_column(DateTime)

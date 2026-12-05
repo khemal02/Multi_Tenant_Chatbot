@@ -67,3 +67,31 @@ Changing or losing the encryption key makes already stored provider keys unreada
 ## Tenant chat
 
 Tenants can open `http://127.0.0.1:8000/chat`, sign in with their email and password, and send messages with live token streaming; provider selection happens automatically in this order: OpenRouter, Groq, Gemini, then OpenAI, with fallback across enabled configurations. The API stores messages in that tenant's conversation and rejects conversation IDs that belong to another tenant. Chat uses the shared active provider key on the server; it is never sent to the browser. If no provider key is configured, the chat page asks the super admin to configure one.
+
+## WhatsApp Cloud API channel
+
+Set these values in `.env` before configuring a Meta webhook:
+
+```dotenv
+META_APP_SECRET=your-meta-app-secret
+WHATSAPP_VERIFY_TOKEN=your-private-webhook-verification-token
+WHATSAPP_GRAPH_API_VERSION=v27.0
+INSTAGRAM_VERIFY_TOKEN=your-private-instagram-webhook-verification-token
+INSTAGRAM_GRAPH_API_VERSION=v27.0
+```
+
+`META_APP_SECRET` is used to validate Meta's `X-Hub-Signature-256` webhook signature. `WHATSAPP_VERIFY_TOKEN` is the shared value Meta sends during webhook setup. Choose your own private value and enter the same value in Meta's webhook settings. The Graph API version can be changed as Meta releases newer supported versions.
+
+Sign in at `/admin/ai` as a super admin and use **WhatsApp Cloud API connections** to select a tenant and save its WABA ID, phone number ID, display details, and access token. The token is encrypted with `API_KEY_ENCRYPTION_KEY`, and the UI never displays it again. The database schema must already include the mapped WhatsApp tables.
+
+In Meta's app dashboard, set the callback URL to `https://<your-public-host>/webhooks/whatsapp`, enter the matching verify token, and subscribe the WhatsApp Business Account webhook to the `messages` field. Meta requires an HTTPS reachable callback. The app verifies the GET challenge and signed POST payloads. Inbound text messages create tenant-scoped WhatsApp conversations, use enabled AI models with fallback in the configured provider order, and send replies through the WhatsApp Cloud API. Delivery status callbacks update stored message statuses. The integration supports text replies; other incoming message types are recorded as a short type notice for the assistant.
+
+## Instagram DM channel
+
+Instagram messaging requires an Instagram professional account. For Facebook Login, the account must be linked to a Facebook Page and the send API uses that Page ID, the recipient's Instagram-scoped ID, and a Page access token. The account owner must initiate a conversation, and replies are limited to Meta's standard 24-hour messaging window. See Meta's [Instagram Messaging guide](https://developers.facebook.com/documentation/business-messaging/instagram-messaging) and [send-message policy](https://developers.facebook.com/docs/messenger-platform/send-messages/).
+
+Set `INSTAGRAM_VERIFY_TOKEN` in `.env` to a private value and configure the same value in Meta's webhook settings. The shared `META_APP_SECRET` validates Instagram webhook signatures. Set the callback URL to `https://<your-public-host>/webhooks/instagram` and subscribe to the Instagram `messages` webhook field. The receiver also accepts `messaging_postbacks` when configured.
+
+As a super admin, use **Instagram DM connections** in `/admin/ai` to assign each professional Instagram account to its tenant and save the account ID, optional linked Page ID and username, and access token. Tokens are encrypted with `API_KEY_ENCRYPTION_KEY`. Incoming text DMs create tenant-scoped shared chat history and trigger an AI reply using that tenant's enabled models and the configured OpenRouter, Groq, Gemini, OpenAI fallback order. Instagram-specific identity, credentials, messages, and webhook events are stored separately. The existing database conversation enum does not include Instagram, so Instagram threads currently use the shared conversation table's `web` channel label.
+
+Before enabling Instagram, run [`sql/instagram_schema.sql`](sql/instagram_schema.sql) once against Neon to create the Instagram tables. As with the rest of the mapped schema, the application does not run migrations automatically.
