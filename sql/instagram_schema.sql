@@ -1,5 +1,5 @@
 -- Run this once against the existing Neon database before enabling Instagram DMs.
-CREATE TABLE instagram_connections (
+CREATE TABLE IF NOT EXISTS instagram_connections (
     id uuid PRIMARY KEY,
     tenant_id uuid NOT NULL REFERENCES tenants(id),
     instagram_user_id varchar(150) NOT NULL UNIQUE,
@@ -11,7 +11,7 @@ CREATE TABLE instagram_connections (
     CONSTRAINT instagram_connections_tenant_id_id_key UNIQUE (tenant_id, id)
 );
 
-CREATE TABLE instagram_credentials (
+CREATE TABLE IF NOT EXISTS instagram_credentials (
     id uuid PRIMARY KEY,
     connection_id uuid NOT NULL UNIQUE REFERENCES instagram_connections(id),
     access_token_encrypted text NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE instagram_credentials (
     updated_at timestamp
 );
 
-CREATE TABLE instagram_contacts (
+CREATE TABLE IF NOT EXISTS instagram_contacts (
     id uuid PRIMARY KEY,
     tenant_id uuid NOT NULL,
     connection_id uuid NOT NULL,
@@ -33,7 +33,7 @@ CREATE TABLE instagram_contacts (
         REFERENCES instagram_connections (tenant_id, id)
 );
 
-CREATE TABLE instagram_messages (
+CREATE TABLE IF NOT EXISTS instagram_messages (
     id uuid PRIMARY KEY,
     tenant_id uuid NOT NULL,
     connection_id uuid NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE instagram_messages (
         REFERENCES conversations (tenant_id, id)
 );
 
-CREATE TABLE instagram_webhook_events (
+CREATE TABLE IF NOT EXISTS instagram_webhook_events (
     id uuid PRIMARY KEY,
     connection_id uuid REFERENCES instagram_connections(id),
     event_type varchar(100),

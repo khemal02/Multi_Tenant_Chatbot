@@ -51,6 +51,12 @@
         <div><strong>AI assistant</strong><div class="muted">Provider selection and fallback are automatic.</div></div>
         <button id="new-chat" class="secondary" type="button">New chat</button>
       </div>
+      <section class="card" style="margin-top:18px;padding:16px">
+        <strong>Instagram DMs</strong>
+        <div class="muted">Connect your Instagram professional account to this tenant workspace.</div>
+        <p><button id="connect-instagram" type="button">Continue with Instagram</button></p>
+        <div id="instagram-message" class="message" role="status"></div>
+      </section>
       <div id="chat" class="chat" aria-live="polite"></div>
       <form id="send-form">
         <label for="prompt">Message</label>
@@ -67,6 +73,7 @@
     const workspace = document.querySelector("#workspace");
     const loginMessage = document.querySelector("#login-message");
     const chatMessage = document.querySelector("#chat-message");
+    const instagramMessage = document.querySelector("#instagram-message");
     const chat = document.querySelector("#chat");
     let conversationId = null;
 
@@ -206,6 +213,18 @@
       conversationId = null;
       chat.replaceChildren();
       showMessage(chatMessage, "New conversation.");
+    });
+    document.querySelector("#connect-instagram").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      showMessage(instagramMessage, "Opening Instagram login…");
+      try {
+        const result = await request("/api/tenant/instagram/oauth/start");
+        window.location.assign(result.authorization_url);
+      } catch (error) {
+        showMessage(instagramMessage, error.message, true);
+        button.disabled = false;
+      }
     });
     document.querySelector("#logout").addEventListener("click", signOut);
     if (sessionStorage.getItem(tokenKey)) {

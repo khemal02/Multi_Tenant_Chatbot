@@ -74,23 +74,16 @@
       </section>
       <section class="provider" style="margin-top:24px">
         <h2>Instagram DM connections</h2>
-        <div class="muted">Connect Instagram professional accounts. Tokens are encrypted before storage and never displayed again.</div>
+        <div class="muted">Choose a tenant and connect an Instagram professional account with Meta Login. Access tokens are encrypted before storage.</div>
         <form id="instagram-form">
           <label for="ig-tenant">Tenant</label>
           <select id="ig-tenant" required></select>
-          <label for="ig-user-id">Instagram professional account ID</label>
-          <input id="ig-user-id" required maxlength="150">
-          <label for="ig-page-id">Facebook Page ID (when using Facebook Login)</label>
-          <input id="ig-page-id" maxlength="150">
-          <label for="ig-username">Instagram username (optional)</label>
-          <input id="ig-username" maxlength="255">
-          <label for="ig-token">Page or Instagram access token</label>
-          <input id="ig-token" type="password" autocomplete="new-password" required maxlength="4096">
-          <p><button id="ig-save" type="submit">Connect Instagram</button></p>
+          <p><button id="ig-save" type="submit">Continue with Instagram</button></p>
           <div id="ig-message" class="message" role="status"></div>
         </form>
         <h3>Connected accounts</h3>
         <div id="ig-connections" class="provider-list"></div>
+        <div class="muted">OAuth redirect URI: <code>/auth/instagram/callback</code>. Add the full public URL to Meta's valid OAuth redirect URIs.</div>
         <div class="muted">Meta webhook callback: <code>/webhooks/instagram</code>. Use the Instagram verify token and subscribe to <code>messages</code> and <code>messaging_postbacks</code>.</div>
       </section>
       <div id="dashboard-message" class="message" role="status"></div>
@@ -334,22 +327,10 @@
       event.preventDefault();
       const button = document.querySelector("#ig-save");
       button.disabled = true;
-      message(instagramMessage, "Saving encrypted connection…");
+      message(instagramMessage, "Opening Meta Login…");
       try {
-        await request("/api/admin/whatsapp/instagram/connections", {
-          method: "POST",
-          body: JSON.stringify({
-            tenant_id: instagramTenant.value,
-            instagram_user_id: document.querySelector("#ig-user-id").value.trim(),
-            page_id: document.querySelector("#ig-page-id").value.trim() || null,
-            username: document.querySelector("#ig-username").value.trim() || null,
-            access_token: document.querySelector("#ig-token").value,
-          }),
-        });
-        instagramForm.reset();
-        message(instagramMessage, "Instagram connection saved.", "success");
-        const tenants = await request("/api/admin/whatsapp/tenants");
-        await loadInstagram(tenants);
+        const result = await request(`/api/admin/instagram/oauth/start?tenant_id=${encodeURIComponent(instagramTenant.value)}`);
+        window.location.assign(result.authorization_url);
       } catch (error) {
         message(instagramMessage, error.message, "error");
       } finally {
